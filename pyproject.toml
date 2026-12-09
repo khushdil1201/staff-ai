@@ -7,7 +7,10 @@ authors = [
     { name = "khushdil1201", email = "khushdilikhtiyori@gmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "fastapi>=0.166.0",
+    "uvicorn[standard]>=0.56.0",
+]
 
 [project.scripts]
 staffai = "staffai:main"
