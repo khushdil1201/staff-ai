@@ -972,4 +972,100 @@ PR → lint → unit/integration tests → сборка образа → staging
 
 Ссылки приведены как точки входа в документацию; совместимость версий, условия доступа и конкретные возможности интеграций проверяются при реализации.
 
+## Docker Development Setup
+
+Для локальной разработки контейнеризуются FastAPI, PostgreSQL 16 и Redis 7.
+
+### Необходимые инструменты
+
+- Docker Engine или Docker Desktop с Docker Compose v2.
+- Git и uv для запуска приложения вне Docker.
+
+### Подготовка переменных окружения
+
+Создайте локальный файл `.env` на основе примера:
+
+```bash
+cp .env.example .env
+```
+
+Для локальной разработки допустимо оставить значения по умолчанию. Пароль PostgreSQL задаётся переменными `POSTGRES_USER`, `POSTGRES_PASSWORD` и `POSTGRES_DB`. Реальные секреты не добавляйте в Git.
+
+Внутри Compose приложение подключается к PostgreSQL и Redis по именам сервисов `postgres` и `redis`. Локальный запуск FastAPI вне Docker использует значения `localhost` по умолчанию.
+
+### Сборка и запуск
+
+Соберите образы и запустите все три сервиса:
+
+```bash
+docker compose up --build -d
+```
+
+Порт API можно изменить переменной `APP_PORT` в `.env`, например `APP_PORT=8080`.
+
+### Проверка состояния и логов
+
+```bash
+docker compose ps
+docker compose logs -f api
+docker compose logs -f postgres
+docker compose logs -f redis
+```
+
+Сервисы считаются готовыми после перехода настроенных health checks в состояние `healthy`.
+
+### Остановка и повторная сборка
+
+Остановить контейнеры без удаления данных:
+
+```bash
+docker compose down
+```
+
+Повторно собрать образы после изменения зависимостей или Dockerfile:
+
+```bash
+docker compose build --no-cache
+docker compose up -d
+```
+
+Команда `docker compose down -v` удаляет именованные volumes вместе со всеми сохранёнными данными PostgreSQL и Redis.
+
+### PostgreSQL
+
+Проверить готовность PostgreSQL и выполнить `SELECT 1`:
+
+```bash
+docker compose exec postgres pg_isready
+docker compose exec postgres psql -U staff_ai -d staff_ai -c "SELECT 1;"
+```
+
+На хосте PostgreSQL доступен только на `127.0.0.1:${POSTGRES_HOST_PORT}` (по умолчанию `15432`). Внутренний порт контейнера остаётся `5432`. Если логин или база изменены в `.env`, замените значения в командах выше.
+
+### Redis
+
+Проверить Redis:
+
+```bash
+docker compose exec redis redis-cli ping
+```
+
+Ожидаемый ответ: `PONG`. Для локальной разработки Redis доступен только на `127.0.0.1:${REDIS_HOST_PORT}` (по умолчанию `16379`). Внутренний порт контейнера остаётся `6379`.
+
+### Swagger UI
+
+После запуска откройте:
+
+- API: http://localhost:8000/
+- Swagger UI: http://localhost:8000/docs
+
+При изменении `APP_PORT` используйте соответствующий порт в адресах.
+
+Локальный запуск FastAPI без Docker сохраняется:
+
+```bash
+uv sync
+uv run uvicorn staffai.main:app --reload --host 127.0.0.1 --port 8000
+```
+
 **Лицензия:** не выбрана. До публикации исходного кода определить модель лицензирования и права на интеллектуальную собственность. Не считать проект open source без явно утверждённой лицензии.
