@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
     REDIS_DB: int = 0
+    HEALTH_CHECK_TIMEOUT: float = Field(default=3.0, gt=0)
     DB_POOL_SIZE: int = Field(default=5, gt=0)
     DB_MAX_OVERFLOW: int = Field(default=10, ge=0)
     DB_POOL_TIMEOUT: int = Field(default=30, gt=0)

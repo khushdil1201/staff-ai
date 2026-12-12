@@ -1,11 +1,13 @@
-from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from staffai.api.routes.health import router as health_router
 from staffai.core.config import settings
 from staffai.core.logging import get_logger, setup_logging
 from staffai.infrastructure.database.engine import dispose_engine, get_engine
+from staffai.infrastructure.redis import close_redis_client, get_redis_client
 
 
 setup_logging()
@@ -16,13 +18,17 @@ logger = get_logger("staffai.main")
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     del _app
     get_engine()
+    get_redis_client()
     logger.info("Starting %s", settings.APP_NAME)
     logger.info("Environment: %s", settings.APP_ENV)
     logger.info("Application started")
     try:
         yield
     finally:
-        await dispose_engine()
+        try:
+            await close_redis_client()
+        finally:
+            await dispose_engine()
 
 
 app = FastAPI(
@@ -32,17 +38,9 @@ app = FastAPI(
     debug=settings.APP_DEBUG,
     lifespan=lifespan,
 )
+app.include_router(health_router)
 
 
 @app.get("/")
 async def read_root() -> dict[str, str]:
-	return {
-        "name": "StaffAI API",
-        "version": "0.1.0",
-        "status": "running"
-    }
-
-
-@app.get("/health")
-async def health_check() -> dict[str, str]:
-	return {"status": "ok"}
+    return {"name": "StaffAI API", "version": "0.1.0", "status": "running"}

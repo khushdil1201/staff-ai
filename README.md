@@ -839,7 +839,7 @@ PR → lint → unit/integration tests → сборка образа → staging
 - [ ] SAI-003: Pydantic Settings, `.env.example`, логирование.
 - [ ] SAI-004: Dockerfile, Compose, PostgreSQL и Redis.
 - [ ] SAI-005: SQLAlchemy, Alembic, начальная миграция.
-- [ ] SAI-006: Health/readiness, Ruff, Pytest, CI.
+- [x] SAI-006: Health/readiness, Ruff, Pytest, CI.
 
 ### EPIC 02 — Identity & Multi-tenancy
 
@@ -971,6 +971,22 @@ PR → lint → unit/integration tests → сборка образа → staging
 - [YCLIENTS API](https://developer.yclients.com/)
 
 Ссылки приведены как точки входа в документацию; совместимость версий, условия доступа и конкретные возможности интеграций проверяются при реализации.
+
+## System Health and Quality Checks
+
+- `GET /health` — liveness probe; отвечает `200`, не обращаясь к PostgreSQL или Redis.
+- `GET /ready` — readiness probe; выполняет `SELECT 1` и Redis `PING`. Возвращает `200`, только если обе зависимости доступны, иначе `503`.
+
+Для локальной проверки после `uv sync`:
+
+```bash
+uv run ruff check .
+uv run ruff format --check src/staffai/main.py src/staffai/api/routes src/staffai/infrastructure/redis.py tests
+uv run pytest
+docker compose config --quiet
+```
+
+Для работающего приложения probes доступны по адресам `http://localhost:8000/health` и `http://localhost:8000/ready`. Docker healthcheck API использует `/ready`.
 
 ## Docker Development Setup
 
