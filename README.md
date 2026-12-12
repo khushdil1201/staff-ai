@@ -1068,4 +1068,101 @@ uv sync
 uv run uvicorn staffai.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
+## Database Infrastructure and Migrations
+
+### Драйвер и архитектура
+
+Для PostgreSQL используется асинхронный драйвер `asyncpg` вместе с SQLAlchemy 2. Инфраструктурный слой расположен в `src/staffai/infrastructure/database/`:
+
+- `base.py` содержит единый декларативный `Base`, `MetaData` и соглашения об именах ограничений.
+- `engine.py` безопасно формирует `postgresql+asyncpg` URL и создаёт один кэшируемый `AsyncEngine` на процесс приложения.
+- `session.py` предоставляет централизованную фабрику `async_sessionmaker`.
+- `src/staffai/api/dependencies/database.py` предоставляет сессию через FastAPI Dependency Injection.
+
+Engine использует встроенный connection pool SQLAlchemy: `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT` и `DB_POOL_RECYCLE`. Включён `pool_pre_ping`; `DB_CONNECT_TIMEOUT` передаётся драйверу asyncpg. `DB_ECHO` по умолчанию выключен, а SQLAlchemy скрывает значения параметров запросов в логах.
+
+Создание engine при запуске приложения не проверяет доступность БД. Настроенный FastAPI lifespan освобождает его при завершении приложения. Миграции не запускаются автоматически.
+
+### Конфигурация подключения
+
+Параметры подключения задаются одним набором переменных окружения в `.env` или окружении процесса:
+
+| Переменная | Назначение | Значение по умолчанию |
+|---|---|---|
+| `POSTGRES_HOST` | Хост PostgreSQL (`postgres` в Compose) | `localhost` |
+| `POSTGRES_PORT` | Порт PostgreSQL | `5432` |
+| `POSTGRES_DB` | Имя базы | `staff_ai` |
+| `POSTGRES_USER` | Пользователь | `staff_ai` |
+| `POSTGRES_PASSWORD` | Пароль (обязателен, хранится как `SecretStr`) | Без значения по умолчанию |
+| `DB_POOL_SIZE` | Число постоянных соединений пула | `5` |
+| `DB_MAX_OVERFLOW` | Максимум дополнительных соединений | `10` |
+| `DB_POOL_TIMEOUT` | Время ожидания соединения, секунд | `30` |
+| `DB_POOL_RECYCLE` | Пересоздание соединения, секунд | `1800` |
+| `DB_CONNECT_TIMEOUT` | Таймаут соединения asyncpg, секунд | `10` |
+| `DB_ECHO` | Логирование SQL без значений параметров | `false` |
+
+Создайте `.env` по `.env.example`, если локального файла ещё нет. Если `.env` уже существует, добавьте только недостающие параметры, не перезаписывая пользовательские значения. `POSTGRES_PASSWORD` обязателен: задайте локальный пароль. Для запуска API вне Docker укажите `POSTGRES_HOST=localhost` и опубликованный `POSTGRES_PORT` (по умолчанию `15432`). В Docker Compose host и порт контейнера переопределяются на `postgres:5432`. Не используйте демонстрационный пароль `change_me` в production.
+
+### Сессии и транзакции
+
+Каждая единица работы получает отдельную `AsyncSession`; совместно использовать одну сессию в параллельных задачах нельзя. В endpoint её можно получить через аннотацию `SessionDep`:
+
+```python
+from staffai.api.dependencies.database import SessionDep
+
+async def example(session: SessionDep) -> None:
+    ...
+```
+
+Dependency закрывает сессию и откатывает незавершённую транзакцию при исключении. Она не выполняет автоматический commit. Application service или endpoint, владеющий бизнес-операцией, должен явно задавать границу транзакции, например:
+
+```python
+async with session.begin():
+    ...
+```
+
+### Регистрация ORM-моделей
+
+Все будущие модели должны наследоваться от `staffai.infrastructure.database.base.Base`. Для Alembic autogenerate модуль каждой модели нужно явно импортировать в `migrations/env.py` до запуска `--autogenerate`, чтобы модель зарегистрировалась в `Base.metadata`. Не импортируйте `main.py` и не используйте автоматическое сканирование модулей. Сейчас бизнес-моделей нет, metadata пуста.
+
+### Миграции Alembic
+
+Создать миграцию после регистрации/изменения моделей:
+
+```bash
+uv run alembic revision --autogenerate -m "description"
+```
+
+Перед применением обязательно проверьте сгенерированный файл: autogenerate не заменяет review миграции.
+
+Применить последнюю миграцию:
+
+```bash
+uv run alembic upgrade head
+```
+
+Посмотреть текущую revision и доступные heads:
+
+```bash
+uv run alembic current
+uv run alembic heads
+uv run alembic history
+```
+
+Откатить одну revision:
+
+```bash
+uv run alembic downgrade -1
+```
+
+Downgrade может привести к потере данных; не выполняйте его на production без предварительной проверки миграции, резервной копии и плана восстановления.
+
+В Docker API image включает `alembic.ini` и `migrations`. После запуска инфраструктуры миграции применяются отдельно, одной явной командой:
+
+```bash
+docker compose exec api alembic upgrade head
+```
+
+Команда ожидает запущенные сервисы Compose и использует переменные окружения контейнера. Не запускайте миграции автоматически из каждого API worker/реплики.
+
 **Лицензия:** не выбрана. До публикации исходного кода определить модель лицензирования и права на интеллектуальную собственность. Не считать проект open source без явно утверждённой лицензии.

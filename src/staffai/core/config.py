@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,13 +14,19 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     APP_PORT: int = 8000
     POSTGRES_HOST: str = "localhost"
-    POSTGRES_PORT: int = 5432
-    POSTGRES_DB: str = "staff_ai"
-    POSTGRES_USER: str = "staff_ai"
-    POSTGRES_PASSWORD: str = "change_me"
+    POSTGRES_PORT: int = Field(default=5432, ge=1, le=65535)
+    POSTGRES_DB: str = Field(default="staff_ai", min_length=1)
+    POSTGRES_USER: str = Field(default="staff_ai", min_length=1)
+    POSTGRES_PASSWORD: SecretStr = Field(min_length=1)
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
     REDIS_DB: int = 0
+    DB_POOL_SIZE: int = Field(default=5, gt=0)
+    DB_MAX_OVERFLOW: int = Field(default=10, ge=0)
+    DB_POOL_TIMEOUT: int = Field(default=30, gt=0)
+    DB_POOL_RECYCLE: int = Field(default=1800, gt=0)
+    DB_CONNECT_TIMEOUT: int = Field(default=10, gt=0)
+    DB_ECHO: bool = False
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -27,6 +34,30 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @field_validator("POSTGRES_DB", "POSTGRES_USER")
+    @classmethod
+    def reject_blank_database_identifier(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Database name and username must not be empty")
+        return normalized
+
+    @field_validator("POSTGRES_PASSWORD")
+    @classmethod
+    def reject_blank_database_password(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("POSTGRES_PASSWORD must not be empty")
+        return value
+
+    @model_validator(mode="after")
+    def reject_demo_password_in_production(self) -> "Settings":
+        if (
+            self.APP_ENV == "production"
+            and self.POSTGRES_PASSWORD.get_secret_value() == "change_me"
+        ):
+            raise ValueError("POSTGRES_PASSWORD must not use the demonstration value in production")
+        return self
 
 
 @lru_cache
