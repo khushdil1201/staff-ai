@@ -514,6 +514,8 @@ PostgreSQL — основной источник локального состо
 | usage_records | Провайдер, модель, токены, стоимость, диалог |
 | audit_logs | Субъект, действие, объект, результат, correlation_id |
 
+Модели `users`, `organizations` и `organization_members` реализованы в модуле identity: используются UUID, timezone-aware timestamps, уникальность email без учёта регистра и составной ключ членства в организации. Членство хранит начальные роли `owner`, `manager` или `operator`; полная модель RBAC и правила авторизации относятся к следующим этапам.
+
 ```mermaid
 erDiagram
     ORGANIZATIONS ||--o{ ORGANIZATION_MEMBERS : contains
@@ -843,7 +845,7 @@ PR → lint → unit/integration tests → сборка образа → staging
 
 ### EPIC 02 — Identity & Multi-tenancy
 
-- [ ] SAI-007: Модели User, Organization и Membership.
+- [x] SAI-007: Модели User, Organization и Membership.
 - [ ] SAI-008: Регистрация, email, JWT и refresh-сессии.
 - [ ] SAI-009: RBAC, приглашения, филиалы.
 - [ ] SAI-010: Tenant isolation и негативные тесты доступа.

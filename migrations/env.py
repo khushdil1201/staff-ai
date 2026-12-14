@@ -9,6 +9,7 @@ from alembic import context
 from staffai.core.config import get_settings
 from staffai.infrastructure.database.base import Base
 from staffai.infrastructure.database.engine import build_database_url
+from staffai.modules.identity import Membership, Organization, User  # noqa: F401
 
 config = context.config
 

@@ -53,4 +53,4 @@
 
 GitHub Actions workflow не запускался на hosted runner. Docker image не пересобирался, действующие Compose-контейнеры не перезапускались. Для live-проверки приложение запускалось отдельно на локальном порту и обращалось к уже работающим PostgreSQL и Redis; этот процесс остановлен после проверки.
 
-Следующий шаг по backlog — SAI-007: модели User, Organization и Membership.
+Следующий шаг по backlog — SAI-008: регистрация, подтверждение email, JWT и refresh-сессии.
