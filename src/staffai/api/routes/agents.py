@@ -5,8 +5,8 @@ from sqlalchemy import select
 
 from staffai.api.dependencies.database import SessionDep
 from staffai.api.dependencies.tenant import TenantContextDep
-from staffai.modules.agents.models import Agent, AgentConfiguration
-from staffai.modules.agents.schemas import AgentCreate, AgentUpdate
+from staffai.modules.agents.models import Agent, AgentConfiguration, AgentPermission, AgentVersion
+from staffai.modules.agents.schemas import AgentCreate, AgentUpdate, PermissionsPayload
 
 
 router = APIRouter(prefix="/organizations/{organization_id}/agents", tags=["agents"])
@@ -178,3 +178,159 @@ async def delete_agent(
         await session.delete(configuration)
     await session.delete(agent)
     await session.commit()
+
+
+@router.post("/{agent_id}/versions", status_code=status.HTTP_201_CREATED)
+async def create_agent_version(
+    organization_id: UUID,
+    agent_id: UUID,
+    session: SessionDep,
+    tenant: TenantContextDep,
+) -> dict[str, object]:
+    del organization_id
+    _require_agent_manager(tenant)
+    agent = await session.get(Agent, agent_id)
+    if agent is None or agent.organization_id != tenant.organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    configuration = await session.scalar(
+        select(AgentConfiguration).where(AgentConfiguration.agent_id == agent.id)
+    )
+    if configuration is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Configuration not found."
+        )
+    latest = await session.scalar(
+        select(AgentVersion.version_number)
+        .where(AgentVersion.agent_id == agent.id)
+        .order_by(AgentVersion.version_number.desc())
+        .limit(1)
+    )
+    version = AgentVersion(
+        organization_id=tenant.organization_id,
+        agent_id=agent.id,
+        version_number=(latest or 0) + 1,
+        snapshot={
+            "agent": {
+                "name": agent.name,
+                "role": agent.role,
+                "description": agent.description,
+                "avatar_url": agent.avatar_url,
+                "greeting": agent.greeting,
+            },
+            "configuration": {
+                "communication_style": configuration.communication_style,
+                "instructions": configuration.instructions,
+                "branch_ids": list(configuration.branch_ids),
+                "knowledge_base_ids": list(configuration.knowledge_base_ids),
+                "tool_names": list(configuration.tool_names),
+                "limits": dict(configuration.limits),
+                "escalation": dict(configuration.escalation),
+            },
+        },
+    )
+    session.add(version)
+    await session.commit()
+    await session.refresh(version)
+    return {
+        "id": str(version.id),
+        "agent_id": str(version.agent_id),
+        "version_number": version.version_number,
+        "snapshot": version.snapshot,
+    }
+
+
+@router.get("/{agent_id}/versions")
+async def list_agent_versions(
+    organization_id: UUID,
+    agent_id: UUID,
+    session: SessionDep,
+    tenant: TenantContextDep,
+) -> list[dict[str, object]]:
+    del organization_id
+    _require_agent_manager(tenant)
+    agent = await session.get(Agent, agent_id)
+    if agent is None or agent.organization_id != tenant.organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    versions = list(
+        await session.scalars(
+            select(AgentVersion)
+            .where(AgentVersion.agent_id == agent.id)
+            .order_by(AgentVersion.version_number)
+        )
+    )
+    return [
+        {
+            "id": str(version.id),
+            "agent_id": str(version.agent_id),
+            "version_number": version.version_number,
+            "snapshot": version.snapshot,
+        }
+        for version in versions
+    ]
+
+
+@router.put("/{agent_id}/versions/{version_id}/permissions")
+async def replace_agent_permissions(
+    organization_id: UUID,
+    agent_id: UUID,
+    version_id: UUID,
+    payload: PermissionsPayload,
+    session: SessionDep,
+    tenant: TenantContextDep,
+) -> list[str]:
+    del organization_id
+    _require_agent_manager(tenant)
+    agent = await session.get(Agent, agent_id)
+    version = await session.get(AgentVersion, version_id)
+    if (
+        agent is None
+        or agent.organization_id != tenant.organization_id
+        or version is None
+        or version.agent_id != agent.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Agent version not found."
+        )
+    existing = list(
+        await session.scalars(
+            select(AgentPermission).where(AgentPermission.agent_version_id == version.id)
+        )
+    )
+    for permission in existing:
+        await session.delete(permission)
+    await session.flush()
+    for tool_name in payload.tool_names:
+        session.add(AgentPermission(agent_version_id=version.id, tool_name=tool_name))
+    await session.commit()
+    return payload.tool_names
+
+
+@router.get("/{agent_id}/versions/{version_id}/permissions")
+async def list_agent_permissions(
+    organization_id: UUID,
+    agent_id: UUID,
+    version_id: UUID,
+    session: SessionDep,
+    tenant: TenantContextDep,
+) -> list[str]:
+    del organization_id
+    _require_agent_manager(tenant)
+    agent = await session.get(Agent, agent_id)
+    version = await session.get(AgentVersion, version_id)
+    if (
+        agent is None
+        or agent.organization_id != tenant.organization_id
+        or version is None
+        or version.agent_id != agent.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Agent version not found."
+        )
+    permissions = list(
+        await session.scalars(
+            select(AgentPermission.tool_name)
+            .where(AgentPermission.agent_version_id == version.id)
+            .order_by(AgentPermission.tool_name)
+        )
+    )
+    return permissions

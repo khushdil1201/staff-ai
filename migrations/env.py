@@ -21,7 +21,12 @@ from staffai.modules.identity import (  # noqa: F401
     User,
 )
 from staffai.modules.organizations import Branch, Invitation, MemberBranch  # noqa: F401
-from staffai.modules.agents import Agent, AgentConfiguration  # noqa: F401
+from staffai.modules.agents import (  # noqa: F401
+    Agent,
+    AgentConfiguration,
+    AgentPermission,
+    AgentVersion,
+)
 
 config = context.config
 

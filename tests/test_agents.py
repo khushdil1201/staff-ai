@@ -194,3 +194,94 @@ def test_agent_tenant_and_role_boundaries(
         assert cross_tenant.status_code == 403
 
     run_agent_test(scenario)
+
+
+def test_agent_version_is_snapshot_and_permissions_replace(
+    run_agent_test: Callable[[Scenario], None],
+) -> None:
+    async def scenario(
+        client: httpx.AsyncClient,
+        session_factory: async_sessionmaker[AsyncSession],
+        current: dict[str, uuid.UUID],
+    ) -> None:
+        organization_id, users = await seed_tenant(session_factory)
+        current["id"] = users["owner"]
+        created = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/",
+            json=agent_payload(),
+        )
+        agent_id = created.json()["id"]
+        version_response = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/versions"
+        )
+        assert version_response.status_code == 201
+        version_id = version_response.json()["id"]
+        snapshot = version_response.json()["snapshot"]
+
+        permissions = await client.put(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}"
+            f"/versions/{version_id}/permissions",
+            json={"tool_names": ["search_knowledge", "get_branches"]},
+        )
+        assert permissions.status_code == 200
+        assert permissions.json() == ["search_knowledge", "get_branches"]
+
+        replaced = await client.put(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}"
+            f"/versions/{version_id}/permissions",
+            json={"tool_names": ["get_services"]},
+        )
+        assert replaced.status_code == 200
+        listed = await client.get(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}"
+            f"/versions/{version_id}/permissions"
+        )
+        assert listed.json() == ["get_services"]
+
+        patch = await client.patch(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}",
+            json={
+                "name": "Changed",
+                "configuration": {
+                    "communication_style": "formal",
+                    "instructions": "Changed",
+                },
+            },
+        )
+        assert patch.status_code == 200
+        snapshot_after = await client.get(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/versions"
+        )
+        assert snapshot_after.status_code == 200
+        assert snapshot_after.json()[0]["snapshot"] == snapshot
+
+    run_agent_test(scenario)
+
+
+def test_agent_permissions_reject_unknown_tools(
+    run_agent_test: Callable[[Scenario], None],
+) -> None:
+    async def scenario(
+        client: httpx.AsyncClient,
+        session_factory: async_sessionmaker[AsyncSession],
+        current: dict[str, uuid.UUID],
+    ) -> None:
+        organization_id, users = await seed_tenant(session_factory)
+        current["id"] = users["owner"]
+        created = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/",
+            json=agent_payload(),
+        )
+        agent_id = created.json()["id"]
+        version = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/versions"
+        )
+        version_id = version.json()["id"]
+        denied = await client.put(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}"
+            f"/versions/{version_id}/permissions",
+            json={"tool_names": ["unknown_tool"]},
+        )
+        assert denied.status_code == 422
+
+    run_agent_test(scenario)
