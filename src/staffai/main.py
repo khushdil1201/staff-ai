@@ -3,7 +3,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from staffai.api.routes.auth import router as auth_router
 from staffai.api.routes.health import router as health_router
+from staffai.api.routes.organizations import router as organizations_router
 from staffai.core.config import settings
 from staffai.core.logging import get_logger, setup_logging
 from staffai.infrastructure.database.engine import dispose_engine, get_engine
@@ -39,6 +41,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(health_router)
+app.include_router(auth_router, prefix=settings.API_V1_PREFIX)
+app.include_router(organizations_router, prefix=settings.API_V1_PREFIX)
 
 
 @app.get("/")

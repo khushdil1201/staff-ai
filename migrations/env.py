@@ -9,7 +9,18 @@ from alembic import context
 from staffai.core.config import get_settings
 from staffai.infrastructure.database.base import Base
 from staffai.infrastructure.database.engine import build_database_url
-from staffai.modules.identity import Membership, Organization, User  # noqa: F401
+from staffai.modules.identity import (  # noqa: F401
+    EmailVerification,
+    Membership,
+    Organization,
+    PasswordReset,
+    Permission,
+    RefreshSession,
+    Role,
+    RolePermission,
+    User,
+)
+from staffai.modules.organizations import Branch, Invitation, MemberBranch  # noqa: F401
 
 config = context.config
 

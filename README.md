@@ -488,7 +488,7 @@ PostgreSQL — основной источник локального состо
 | organization_members | organization_id, user_id, role_id, status |
 | roles / permissions / role_permissions | RBAC и связи прав |
 | member_branches | Ограничения доступа по филиалам |
-| refresh_sessions / invitations | Сессии и приглашения |
+| refresh_sessions / email_verifications / password_resets | Аутентификационные сессии и одноразовые email-токены |
 | branches | organization_id, name, address, timezone |
 | agents | organization_id, name, role, status, active_version_id |
 | agent_versions / agent_permissions | Конфигурации и разрешённые инструменты |
@@ -548,10 +548,14 @@ ER-диаграмма концептуальная, не полная схема
 
 | Method | Endpoint | Назначение |
 |---|---|---|
-| POST | `/auth/register` | Регистрация |
-| POST | `/auth/login` | Аутентификация |
-| POST | `/auth/refresh` | Обновление токена |
-| POST | `/auth/logout` | Отзыв сессии |
+| POST | `/auth/register` | Создать пользователя, организацию и владельца; отправить подтверждение email |
+| POST | `/auth/verify-email` | Однократно подтвердить email по токену |
+| POST | `/auth/verification/resend` | Нейтрально запросить повторное письмо подтверждения |
+| POST | `/auth/login` | Вход; access token в JSON, refresh token в HttpOnly cookie |
+| POST | `/auth/refresh` | Ротация refresh-сессии с CSRF-проверкой |
+| POST | `/auth/logout` | Отзыв сессии с CSRF-проверкой |
+| POST | `/auth/password/forgot` | Нейтральный запрос восстановления пароля |
+| POST | `/auth/password/reset` | Одноразовая смена пароля и отзыв refresh-сессий |
 | POST | `/organizations` | Создание организации |
 | GET/PATCH | `/organizations/{id}` | Просмотр и изменение |
 | GET/POST | `/organizations/{id}/branches` | Филиалы |
@@ -584,9 +588,12 @@ ER-диаграмма концептуальная, не полная схема
 | GET | `/integrations/{id}/health` | Проверка доступности |
 | POST | `/webhooks/{connection_id}` | События внешних систем |
 | GET | `/analytics/overview` | Сводка метрик |
+
 | GET | `/billing/usage` | Расходы и лимиты |
 | GET | `/subscriptions/current` | Текущая подписка |
 | GET | `/audit-logs` | Журнал действий |
+
+Auth endpoints смонтированы под `/api/v1`. Регистрация создаёт pending-пользователя, организацию и membership `owner`; пароль должен содержать не менее 12 символов. Подтверждение и сброс пароля выполняются одноразовыми email-ссылками. Для отправки писем настройте SMTP и frontend URL в `.env` по образцу `.env.example`; без SMTP запрос регистрации вернёт `503`, но сохранит pending-аккаунт — после настройки доставки можно запросить повторное письмо. Login возвращает короткоживущий access JWT и устанавливает refresh JWT в HttpOnly cookie. Для `/auth/refresh` и `/auth/logout` передавайте `csrf_token` из JSON в `X-CSRF-Token`; refresh/CSRF cookies ротируются вместе. `AUTH_COOKIE_SECURE=false` допустимо только при локальной разработке по HTTP; production требует Secure cookies, уникальный `JWT_SECRET`, HTTPS frontend URL и SMTP с TLS.
 
 ### 10.1. Правила API
 
@@ -726,6 +733,7 @@ bookings/
 ### 13.3. Безопасность
 
 - HTTPS, Argon2id, короткоживущие access tokens, безопасные refresh-сессии.
+- Auth использует JWT access-токены и HttpOnly/SameSite refresh-cookie; для refresh/logout требуется CSRF-заголовок. SMTP и ключ JWT настраиваются через окружение; в production необходимы HTTPS, Secure cookies и рабочий SMTP.
 - RBAC, object-level authorization, tenant isolation; рассмотреть PostgreSQL RLS как дополнительный барьер.
 - Шифрование секретов интеграций, ротация ключей, отсутствие секретов в Git и логах.
 - Защита от SQL injection, XSS, CSRF при cookie-auth, SSRF и небезопасной загрузки файлов.
@@ -846,7 +854,7 @@ PR → lint → unit/integration tests → сборка образа → staging
 ### EPIC 02 — Identity & Multi-tenancy
 
 - [x] SAI-007: Модели User, Organization и Membership.
-- [ ] SAI-008: Регистрация, email, JWT и refresh-сессии.
+- [x] SAI-008: Регистрация, email, JWT и refresh-сессии.
 - [ ] SAI-009: RBAC, приглашения, филиалы.
 - [ ] SAI-010: Tenant isolation и негативные тесты доступа.
 

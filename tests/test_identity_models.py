@@ -63,9 +63,10 @@ def test_membership_has_composite_key_cascading_foreign_keys_and_reverse_index()
     }
 
     assert primary_key == {"organization_id", "user_id"}
-    assert foreign_keys == {"organization_id": "CASCADE", "user_id": "CASCADE"}
+    assert foreign_keys["organization_id"] == "CASCADE"
+    assert foreign_keys["user_id"] == "CASCADE"
+    assert "role_id" in table.c
     assert check_constraints == {
-        "ck_organization_members_role": "role IN ('owner', 'manager', 'operator')",
         "ck_organization_members_status": "status IN ('active', 'suspended')",
     }
     assert any(
