@@ -24,6 +24,7 @@ from staffai.modules.organizations import Branch, Invitation, MemberBranch  # no
 from staffai.modules.agents import (  # noqa: F401
     Agent,
     AgentConfiguration,
+    AgentLifecycleEvent,
     AgentPermission,
     AgentVersion,
 )

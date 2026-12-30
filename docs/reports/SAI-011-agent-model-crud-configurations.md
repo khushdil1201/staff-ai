@@ -50,4 +50,4 @@ LLM providers, LangGraph, versioning, permissions, runs, knowledge/RAG and sandb
 
 Live PostgreSQL, hosted CI, Docker and real tenant database policy checks are not executed in this environment. Alembic and tenant behavior are validated via SQL compilation and SQLite/ASGI tests. Agent status active/paused/disabled is stored and constrained, but lifecycle transitions belong to SAI-013.
 
-Следующий шаг — SAI-012: версионирование и реестр полномочий.
+Следующий шаг — SAI-014: Object storage и загрузка документов.

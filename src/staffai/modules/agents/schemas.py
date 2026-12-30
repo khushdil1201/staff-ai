@@ -61,3 +61,12 @@ class PermissionsPayload(BaseModel):
         if unknown:
             raise ValueError(f"Unknown tools: {', '.join(unknown)}")
         return list(dict.fromkeys(tool_names))
+
+
+class ActivatePayload(BaseModel):
+    version_id: str
+
+
+class SandboxPayload(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    version_id: str | None = None

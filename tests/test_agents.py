@@ -285,3 +285,91 @@ def test_agent_permissions_reject_unknown_tools(
         assert denied.status_code == 422
 
     run_agent_test(scenario)
+
+
+def test_agent_lifecycle_publish_pause_activate_disable_and_sandbox(
+    run_agent_test: Callable[[Scenario], None],
+) -> None:
+    async def scenario(
+        client: httpx.AsyncClient,
+        session_factory: async_sessionmaker[AsyncSession],
+        current: dict[str, uuid.UUID],
+    ) -> None:
+        organization_id, users = await seed_tenant(session_factory)
+        current["id"] = users["owner"]
+        created = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/",
+            json=agent_payload(),
+        )
+        agent_id = created.json()["id"]
+
+        cross_tenant = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/activate",
+            json={"version_id": str(uuid.uuid4())},
+        )
+        assert cross_tenant.status_code == 404
+
+        version = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/versions"
+        )
+        assert version.status_code == 201
+        version_id = version.json()["id"]
+
+        published = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/activate",
+            json={"version_id": version_id},
+        )
+        assert published.status_code == 200
+        assert published.json()["status"] == "active"
+        assert published.json()["active_version_id"] == version_id
+
+        sandbox = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/test",
+            json={"message": "Hello", "version_id": version_id},
+        )
+        assert sandbox.status_code == 200
+        assert sandbox.json() == {
+            "mode": "sandbox",
+            "message": "Sandbox response: no real tools or external systems were invoked.",
+            "tool_calls": [],
+            "side_effects": False,
+        }
+
+        paused = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/pause"
+        )
+        assert paused.status_code == 200
+        assert paused.json()["status"] == "paused"
+
+        paused_sandbox = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/test",
+            json={"message": "Hello"},
+        )
+        assert paused_sandbox.status_code == 409
+
+        reactivated = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/activate",
+            json={"version_id": version_id},
+        )
+        assert reactivated.status_code == 200
+        assert reactivated.json()["status"] == "active"
+
+        disabled = await client.post(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/disable"
+        )
+        assert disabled.status_code == 200
+        assert disabled.json()["status"] == "disabled"
+        assert disabled.json()["active_version_id"] == version_id
+
+        events = await client.get(
+            f"/api/v1/organizations/{organization_id}/agents/{agent_id}/lifecycle-events"
+        )
+        assert events.status_code == 200
+        assert [event["action"] for event in events.json()] == [
+            "published",
+            "paused",
+            "activated",
+            "disabled",
+        ]
+
+    run_agent_test(scenario)

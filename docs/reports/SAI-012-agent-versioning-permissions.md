@@ -25,4 +25,4 @@
 
 Live PostgreSQL, Docker, hosted CI and SMTP are not available. No real LLM or tool execution is introduced.
 
-Следующий шаг — SAI-013: публикация, пауза и тестовый режим.
+Следующий шаг — SAI-014: Object storage и загрузка документов.

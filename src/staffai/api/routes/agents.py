@@ -5,8 +5,20 @@ from sqlalchemy import select
 
 from staffai.api.dependencies.database import SessionDep
 from staffai.api.dependencies.tenant import TenantContextDep
-from staffai.modules.agents.models import Agent, AgentConfiguration, AgentPermission, AgentVersion
-from staffai.modules.agents.schemas import AgentCreate, AgentUpdate, PermissionsPayload
+from staffai.modules.agents.models import (
+    Agent,
+    AgentConfiguration,
+    AgentLifecycleEvent,
+    AgentPermission,
+    AgentVersion,
+)
+from staffai.modules.agents.schemas import (
+    ActivatePayload,
+    AgentCreate,
+    AgentUpdate,
+    PermissionsPayload,
+    SandboxPayload,
+)
 
 
 router = APIRouter(prefix="/organizations/{organization_id}/agents", tags=["agents"])
@@ -27,6 +39,9 @@ def _agent_payload(agent: Agent, configuration: AgentConfiguration | None) -> di
         "avatar_url": agent.avatar_url,
         "greeting": agent.greeting,
         "status": agent.status,
+        "active_version_id": (
+            str(agent.active_version_id) if agent.active_version_id is not None else None
+        ),
         "configuration": (
             {
                 "communication_style": configuration.communication_style,
@@ -334,3 +349,196 @@ async def list_agent_permissions(
         )
     )
     return permissions
+
+
+async def _record_lifecycle_event(
+    session: SessionDep,
+    tenant: TenantContextDep,
+    agent: Agent,
+    version_id: UUID | None,
+    action: str,
+) -> None:
+    session.add(
+        AgentLifecycleEvent(
+            organization_id=tenant.organization_id,
+            agent_id=agent.id,
+            version_id=version_id,
+            actor_user_id=tenant.user_id,
+            action=action,
+        )
+    )
+
+
+@router.post("/{agent_id}/activate")
+async def activate_agent(
+    organization_id: UUID,
+    agent_id: UUID,
+    payload: ActivatePayload,
+    session: SessionDep,
+    tenant: TenantContextDep,
+) -> dict[str, object]:
+    del organization_id
+    _require_agent_manager(tenant)
+    agent = await session.get(Agent, agent_id)
+    if agent is None or agent.organization_id != tenant.organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    try:
+        version_id = UUID(payload.version_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Agent version not found."
+        )
+    version = await session.get(AgentVersion, version_id)
+    if (
+        version is None
+        or version.organization_id != tenant.organization_id
+        or version.agent_id != agent.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Agent version not found."
+        )
+    if agent.status not in {"draft", "paused", "disabled"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Agent cannot be activated from this state.",
+        )
+    previous_status = agent.status
+    agent.status = "active"
+    agent.active_version_id = version.id
+    action = "published" if previous_status == "draft" else "activated"
+    await _record_lifecycle_event(session, tenant, agent, version.id, action)
+    await session.commit()
+    await session.refresh(agent)
+    configuration = await session.scalar(
+        select(AgentConfiguration).where(AgentConfiguration.agent_id == agent.id)
+    )
+    return _agent_payload(agent, configuration)
+
+
+@router.post("/{agent_id}/pause")
+async def pause_agent(
+    organization_id: UUID,
+    agent_id: UUID,
+    session: SessionDep,
+    tenant: TenantContextDep,
+) -> dict[str, object]:
+    del organization_id
+    _require_agent_manager(tenant)
+    agent = await session.get(Agent, agent_id)
+    if agent is None or agent.organization_id != tenant.organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    if agent.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only an active agent can be paused.",
+        )
+    agent.status = "paused"
+    await _record_lifecycle_event(session, tenant, agent, agent.active_version_id, "paused")
+    await session.commit()
+    await session.refresh(agent)
+    configuration = await session.scalar(
+        select(AgentConfiguration).where(AgentConfiguration.agent_id == agent.id)
+    )
+    return _agent_payload(agent, configuration)
+
+
+@router.post("/{agent_id}/disable")
+async def disable_agent(
+    organization_id: UUID,
+    agent_id: UUID,
+    session: SessionDep,
+    tenant: TenantContextDep,
+) -> dict[str, object]:
+    del organization_id
+    _require_agent_manager(tenant)
+    agent = await session.get(Agent, agent_id)
+    if agent is None or agent.organization_id != tenant.organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    if agent.status == "disabled":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Agent is already disabled.",
+        )
+    agent.status = "disabled"
+    await _record_lifecycle_event(session, tenant, agent, agent.active_version_id, "disabled")
+    await session.commit()
+    await session.refresh(agent)
+    configuration = await session.scalar(
+        select(AgentConfiguration).where(AgentConfiguration.agent_id == agent.id)
+    )
+    return _agent_payload(agent, configuration)
+
+
+@router.post("/{agent_id}/test")
+async def test_agent_sandbox(
+    organization_id: UUID,
+    agent_id: UUID,
+    payload: SandboxPayload,
+    session: SessionDep,
+    tenant: TenantContextDep,
+) -> dict[str, object]:
+    del organization_id
+    _require_agent_manager(tenant)
+    agent = await session.get(Agent, agent_id)
+    if agent is None or agent.organization_id != tenant.organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    if agent.status in {"paused", "disabled"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Agent sandbox is unavailable in this state.",
+        )
+    version = None
+    if payload.version_id:
+        try:
+            version_id = UUID(payload.version_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Agent version not found.",
+            )
+        version = await session.get(AgentVersion, version_id)
+        if (
+            version is None
+            or version.organization_id != tenant.organization_id
+            or version.agent_id != agent.id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Agent version not found.",
+            )
+    return {
+        "mode": "sandbox",
+        "message": "Sandbox response: no real tools or external systems were invoked.",
+        "tool_calls": [],
+        "side_effects": False,
+    }
+
+
+@router.get("/{agent_id}/lifecycle-events")
+async def list_lifecycle_events(
+    organization_id: UUID,
+    agent_id: UUID,
+    session: SessionDep,
+    tenant: TenantContextDep,
+) -> list[dict[str, object]]:
+    del organization_id
+    _require_agent_manager(tenant)
+    agent = await session.get(Agent, agent_id)
+    if agent is None or agent.organization_id != tenant.organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found.")
+    events = list(
+        await session.scalars(
+            select(AgentLifecycleEvent)
+            .where(AgentLifecycleEvent.agent_id == agent.id)
+            .order_by(AgentLifecycleEvent.created_at)
+        )
+    )
+    return [
+        {
+            "id": str(event.id),
+            "action": event.action,
+            "version_id": str(event.version_id) if event.version_id else None,
+            "actor_user_id": str(event.actor_user_id),
+        }
+        for event in events
+    ]
