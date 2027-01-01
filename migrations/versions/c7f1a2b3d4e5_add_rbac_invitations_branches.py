@@ -133,8 +133,11 @@ def upgrade() -> None:
     op.execute(
         sa.text(
             "UPDATE organization_members SET role_id = "
-            "CASE role WHEN 'owner' THEN :owner WHEN 'manager' THEN :manager ELSE :operator END"
-        ).bindparams(owner=OWNER_ID, manager=MANAGER_ID, operator=OPERATOR_ID)
+            "CASE role "
+            "WHEN 'owner' THEN '00000000-0000-4000-8000-000000000001'::uuid "
+            "WHEN 'manager' THEN '00000000-0000-4000-8000-000000000002'::uuid "
+            "ELSE '00000000-0000-4000-8000-000000000003'::uuid END"
+        )
     )
     op.alter_column("organization_members", "role_id", existing_type=sa.Uuid(), nullable=False)
     op.execute("ALTER TABLE organization_members DROP CONSTRAINT ck_organization_members_role")
